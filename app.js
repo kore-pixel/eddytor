@@ -37,7 +37,7 @@ const HL_PALETTE = [
 const ALLOWED_CSS = new Set([
   'font-family', 'font-size', 'font-weight', 'font-style', 'letter-spacing', 'line-height', 'color',
   'background-color', 'text-align', 'text-decoration', 'text-decoration-line', 'text-decoration-color',
-  'text-decoration-style', 'text-decoration-thickness', 'text-indent', 'position', 'top', 'left', 'right', 'bottom', 'width', 'height', 'z-index', 'pointer-events',
+  'text-decoration-style', 'text-decoration-thickness', 'text-indent',
 ]);
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -69,8 +69,8 @@ function toast(msg) {
 function sanitizeHTML(html) {
   if (window.DOMPurify) {
     const clean = window.DOMPurify.sanitize(html, {
-      ALLOWED_TAGS: ['p', 'div', 'span', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'font', 'img'],
-      ALLOWED_ATTR: ['style', 'src', 'alt', 'width', 'height', 'loading'],
+      ALLOWED_TAGS: ['p', 'div', 'span', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'font'],
+      ALLOWED_ATTR: ['style'],
     });
     const tpl = document.createElement('template');
     tpl.innerHTML = clean;
@@ -103,7 +103,7 @@ async function rpc(fn, args) {
   const res = await fetch(`${CFG.supabaseUrl.replace(/\/$/, '')}/rest/v1/rpc/${fn}`, {
     method: 'POST', headers, body: JSON.stringify(args),
   });
-  if (!res.ok) { const detail = await res.text(); throw new Error(`서버 요청 실패 (${res.status}): ${detail.slice(0, 220)}`); }
+  if (!res.ok) throw new Error(await res.text());
   const t = await res.text();
   return t ? JSON.parse(t) : null;
 }
@@ -118,16 +118,6 @@ async function runViewer(id) {
     $('#viewerTitle').textContent = row.title || '제목 없음';
     $('#viewerMeta').textContent = '마지막 수정 ' + fmtDate(row.updated_at);
     $('#viewerDoc').innerHTML = sanitizeHTML(row.html || '');
-    const inkLayer = $('#viewerDoc').querySelector('img[alt="필기와 문서에 배치한 사진"]');
-    if (inkLayer) {
-      const fitInkLayer = () => {
-        const paper = $('.v-paper');
-        const h = inkLayer.naturalWidth ? paper.clientWidth * inkLayer.naturalHeight / inkLayer.naturalWidth : 0;
-        if (h) paper.style.minHeight = Math.max(paper.clientHeight, h) + 'px';
-      };
-      if (inkLayer.complete) fitInkLayer(); else inkLayer.addEventListener('load', fitInkLayer, { once: true });
-      window.addEventListener('resize', fitInkLayer);
-    }
     document.title = (row.title || '제목 없음') + ' · eddytor';
     msg.hidden = true;
   } catch (e) {
@@ -844,87 +834,12 @@ $('#btnExport').onclick = () => {
   });
 };
 
-/* ------------------------------------------------------------------ 공유 사진 업로드
-   로컬(data:/blob:) 사진을 Supabase Storage에 올린 뒤 공개 URL로 바꿔요. */
-async function uploadShareImages() {
-  const localImgs = [...editor.querySelectorAll('img')].filter(img => {
-    const src = img.getAttribute('src') || '';
-    return src.startsWith('data:') || src.startsWith('blob:');
-  });
-  const needsInkUpload = window.EDINK && typeof EDINK.hasLocalImages === 'function' && EDINK.hasLocalImages();
-  if (!localImgs.length && !needsInkUpload) return;
-  const session = SY && SY.session && SY.session();
-  if (!session || !session.access_token || !session.user || !session.user.id) {
-    throw new Error('사진을 공유하려면 먼저 로그인해 주세요.');
-  }
-  const base = CFG.supabaseUrl.replace(/\/$/, '');
-  for (const img of localImgs) {
-    const response = await fetch(img.getAttribute('src'));
-    if (!response.ok) throw new Error('사진 파일을 읽지 못했어요.');
-    const blob = await response.blob();
-    if (!blob.type.startsWith('image/')) throw new Error('이미지 파일만 공유할 수 있어요.');
-    if (blob.size > 12 * 1024 * 1024) throw new Error('사진 한 장의 용량은 12MB 이하여야 해요.');
-    const ext = ({'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','image/avif':'avif'})[blob.type] || 'jpg';
-    const objectPath = `${session.user.id}/${current.id}/${randStr(18)}.${ext}`;
-    const up = await fetch(`${base}/storage/v1/object/eddytor-images/${objectPath}`, {
-      method:'POST',
-      headers:{ apikey:CFG.supabaseAnonKey, Authorization:'Bearer '+session.access_token,
-        'Content-Type':blob.type, 'x-upsert':'true' },
-      body:blob
-    });
-    if (!up.ok) throw new Error('사진 업로드에 실패했어요. Supabase Storage 설정을 확인해 주세요.');
-    img.src = `${base}/storage/v1/object/public/eddytor-images/${objectPath}`;
-    img.removeAttribute('srcset');
-    img.loading = 'lazy';
-  }
-  // 필기 모드에서 배치한 사진도 각각 Storage에 올리고 공개 URL을 문서 데이터에 보존해요.
-  if (window.EDINK && typeof EDINK.uploadImages === 'function') {
-    await EDINK.uploadImages(async (blob, item) => {
-      if (blob.size > 12 * 1024 * 1024) throw new Error('사진 한 장의 용량은 12MB 이하여야 해요.');
-      const ext = ({'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','image/avif':'avif'})[blob.type] || 'jpg';
-      const objectPath = `${session.user.id}/${current.id}/ink-${item.bid}-${randStr(10)}.${ext}`;
-      const up = await fetch(`${base}/storage/v1/object/eddytor-images/${objectPath}`, {
-        method:'POST', headers:{ apikey:CFG.supabaseAnonKey, Authorization:'Bearer '+session.access_token,
-          'Content-Type':blob.type || 'application/octet-stream' }, body:blob
-      });
-      if (!up.ok) { const detail = await up.text().catch(() => ''); throw new Error(`필기 사진 업로드 실패 (${up.status}): ${detail.slice(0,180)}`); }
-      return `${base}/storage/v1/object/public/eddytor-images/${objectPath}`;
-    });
-  }
-  current.html = editor.innerHTML;
-  current.updated = Date.now();
-  markDirty(current.id);
-  scheduleSave();
-}
-
+/* ------------------------------------------------------------------ 공유(공개 게시) */
 const shareLink = sh => `${location.origin}${location.pathname}?s=${sh.id}`;
-async function uploadShareInk() {
-  if (!window.EDINK || typeof EDINK.exportShareSvg !== 'function' || !EDINK.hasVisuals()) return '';
-  const blob = await EDINK.exportShareSvg();
-  if (!blob || blob.size < 100) return '';
-  const session = SY && SY.session && SY.session();
-  if (!session || !session.access_token || !session.user || !session.user.id) {
-    throw new Error('필기·배치 사진을 공유하려면 먼저 로그인해 주세요.');
-  }
-  if (blob.size > 12 * 1024 * 1024) throw new Error('필기와 사진을 합친 이미지가 12MB를 초과해요.');
-  const base = CFG.supabaseUrl.replace(/\/$/, '');
-  const objectPath = `${session.user.id}/${current.id}/ink-${randStr(18)}.svg`;
-  const up = await fetch(`${base}/storage/v1/object/eddytor-images/${objectPath}`, {
-    method: 'POST',
-    headers: { apikey: CFG.supabaseAnonKey, Authorization: 'Bearer ' + session.access_token,
-      'Content-Type': 'image/svg+xml', 'x-upsert': 'true' },
-    body: blob
-  });
-  if (!up.ok) throw new Error('필기·배치 사진 업로드에 실패했어요. Supabase Storage 설정을 확인해 주세요.');
-  return `${base}/storage/v1/object/public/eddytor-images/${objectPath}`;
-}
 async function publishNow() {
   const sh = current && current.share;
   if (!sh || !sh.on) return;
-  await uploadShareImages();
-  const inkUrl = await uploadShareInk();
-  let html = bakedHtml(editor.innerHTML, current.indent);
-  if (inkUrl) html += `<img src="${esc(inkUrl)}" alt="필기와 문서에 배치한 사진" style="position:absolute;top:0;left:0;width:100%;height:100%;z-index:2;pointer-events:none" loading="lazy">`;
+  const html = bakedHtml(editor.innerHTML, current.indent);
   if (html.length > 1500000) { $('#saveState').textContent = '문서가 너무 커서 공유에 반영하지 못했어요'; return; }
   try {
     await rpc('publish_doc', { p_id: sh.id, p_token: sh.token, p_title: current.title || '제목 없음', p_html: html });
@@ -969,8 +884,7 @@ function shareDialog() {
     } catch (e) {
       chk.checked = !chk.checked;
       if (it.share && chk.checked === false) it.share.on = false;
-      console.error('eddytor share failed:', e);
-      toast((e && e.message ? e.message : '공유에 실패했어요').slice(0, 110));
+      toast('실패했어요. 인터넷과 서버 설정을 확인해 주세요');
     }
     chk.disabled = false;
   };
