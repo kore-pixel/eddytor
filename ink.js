@@ -674,6 +674,22 @@ const E = window.EDINK = {
   }, nextY, ensureHeight, addHighlights, placePages, hasDoc: () => !!doc,
   store: { put: idbPut, get: idbGet, del: idbDel }, setHead,
   clean, pickImage, collectImages, importImages,
+  async exportShareSvg() {
+    if (!doc || !svg) return null;
+    const clone = el('svg', { xmlns: NS, width: BASE, height: Math.max(1, Math.ceil(ctx.page.offsetHeight / scale)), viewBox: `0 0 ${BASE} ${Math.max(1, Math.ceil(ctx.page.offsetHeight / scale))}` });
+    const images = gI.cloneNode(true), paths = gS.cloneNode(true);
+    images.removeAttribute('transform'); paths.removeAttribute('transform');
+    for (const item of strokes) {
+      if (item.kind !== 'img') continue;
+      const original = await idbGet(item.bid).catch(() => null);
+      if (!original || !original.blob) continue;
+      const data = await toDataURL(original.blob);
+      const target = images.querySelector(`[data-id="${item.id}"] image`);
+      if (target) target.setAttribute('href', data);
+    }
+    clone.append(images, paths);
+    return new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml;charset=utf-8' });
+  },
   init(c) {
     ctx = c;
     svg = el('svg', { id: 'ink', 'aria-hidden': 'true' });
