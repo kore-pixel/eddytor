@@ -103,7 +103,7 @@ async function rpc(fn, args) {
   const res = await fetch(`${CFG.supabaseUrl.replace(/\/$/, '')}/rest/v1/rpc/${fn}`, {
     method: 'POST', headers, body: JSON.stringify(args),
   });
-  if (!res.ok) throw new Error(await res.text());
+  if (!res.ok) { const detail = await res.text(); throw new Error(`서버 요청 실패 (${res.status}): ${detail.slice(0, 220)}`); }
   const t = await res.text();
   return t ? JSON.parse(t) : null;
 }
@@ -851,7 +851,8 @@ async function uploadShareImages() {
     const src = img.getAttribute('src') || '';
     return src.startsWith('data:') || src.startsWith('blob:');
   });
-  if (!localImgs.length) return;
+  const needsInkUpload = window.EDINK && typeof EDINK.hasLocalImages === 'function' && EDINK.hasLocalImages();
+  if (!localImgs.length && !needsInkUpload) return;
   const session = SY && SY.session && SY.session();
   if (!session || !session.access_token || !session.user || !session.user.id) {
     throw new Error('사진을 공유하려면 먼저 로그인해 주세요.');
@@ -876,6 +877,20 @@ async function uploadShareImages() {
     img.removeAttribute('srcset');
     img.loading = 'lazy';
   }
+  // 필기 모드에서 배치한 사진도 각각 Storage에 올리고 공개 URL을 문서 데이터에 보존해요.
+  if (window.EDINK && typeof EDINK.uploadImages === 'function') {
+    await EDINK.uploadImages(async (blob, item) => {
+      if (blob.size > 12 * 1024 * 1024) throw new Error('사진 한 장의 용량은 12MB 이하여야 해요.');
+      const ext = ({'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','image/avif':'avif'})[blob.type] || 'jpg';
+      const objectPath = `${session.user.id}/${current.id}/ink-${item.bid}-${randStr(10)}.${ext}`;
+      const up = await fetch(`${base}/storage/v1/object/eddytor-images/${objectPath}`, {
+        method:'POST', headers:{ apikey:CFG.supabaseAnonKey, Authorization:'Bearer '+session.access_token,
+          'Content-Type':blob.type || 'application/octet-stream' }, body:blob
+      });
+      if (!up.ok) { const detail = await up.text().catch(() => ''); throw new Error(`필기 사진 업로드 실패 (${up.status}): ${detail.slice(0,180)}`); }
+      return `${base}/storage/v1/object/public/eddytor-images/${objectPath}`;
+    });
+  }
   current.html = editor.innerHTML;
   current.updated = Date.now();
   markDirty(current.id);
@@ -884,7 +899,7 @@ async function uploadShareImages() {
 
 const shareLink = sh => `${location.origin}${location.pathname}?s=${sh.id}`;
 async function uploadShareInk() {
-  if (!window.EDINK || typeof EDINK.exportShareSvg !== 'function') return '';
+  if (!window.EDINK || typeof EDINK.exportShareSvg !== 'function' || !EDINK.hasVisuals()) return '';
   const blob = await EDINK.exportShareSvg();
   if (!blob || blob.size < 100) return '';
   const session = SY && SY.session && SY.session();
@@ -954,7 +969,8 @@ function shareDialog() {
     } catch (e) {
       chk.checked = !chk.checked;
       if (it.share && chk.checked === false) it.share.on = false;
-      toast('실패했어요. 인터넷과 서버 설정을 확인해 주세요');
+      console.error('eddytor share failed:', e);
+      toast((e && e.message ? e.message : '공유에 실패했어요').slice(0, 110));
     }
     chk.disabled = false;
   };

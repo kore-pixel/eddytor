@@ -25,8 +25,9 @@ function clean(arr) {
     if (!s) continue;
     if (s.kind === 'img') {                                   // 사진 (좌표·크기만 저장, 그림 자체는 이 기기의 IndexedDB)
       if (!['x', 'y', 'w', 'h'].every(k => isFinite(s[k]))) continue;
+      const src = typeof s.src === 'string' && /^https:\/\//i.test(s.src) ? s.src : '';
       out.push({ id: String(s.id || uid()).replace(/[^\w-]/g, '').slice(0, 24) || uid(), kind: 'img', bid: String(s.bid || '').replace(/[^\w-]/g, '').slice(0, 40),
-        x: +s.x, y: +s.y, w: clamp(+s.w, 4, 4000), h: clamp(+s.h, 4, 4000), rot: isFinite(s.rot) ? +s.rot : 0 });
+        ...(src ? { src } : {}), x: +s.x, y: +s.y, w: clamp(+s.w, 4, 4000), h: clamp(+s.h, 4, 4000), rot: isFinite(s.rot) ? +s.rot : 0 });
       continue;
     }
     if (!Array.isArray(s.pts)) continue;
@@ -91,10 +92,12 @@ function paintImg(s) {
   [im, rc].forEach(n => { n.setAttribute('x', s.x); n.setAttribute('y', s.y); n.setAttribute('width', s.w); n.setAttribute('height', s.h); });
   tx.setAttribute('x', s.x + s.w / 2); tx.setAttribute('y', s.y + s.h / 2);
   tx.textContent = '사진이 이 기기에 없어요';
-  if (g.dataset.bid !== s.bid) {
-    g.dataset.bid = s.bid;
-    loadUrl(s.bid).then(u => {
-      if (g.dataset.bid !== s.bid) return;
+  const sourceKey = s.src || s.bid;
+  if (g.dataset.source !== sourceKey) {
+    g.dataset.source = sourceKey;
+    const result = s.src ? Promise.resolve(s.src) : loadUrl(s.bid);
+    result.then(u => {
+      if (g.dataset.source !== sourceKey) return;
       if (u) { im.setAttribute('href', u); im.removeAttribute('display'); rc.setAttribute('display', 'none'); tx.setAttribute('display', 'none'); }
       else { im.setAttribute('display', 'none'); rc.removeAttribute('display'); tx.removeAttribute('display'); }
     });
@@ -674,6 +677,20 @@ const E = window.EDINK = {
   }, nextY, ensureHeight, addHighlights, placePages, hasDoc: () => !!doc,
   store: { put: idbPut, get: idbGet, del: idbDel }, setHead,
   clean, pickImage, collectImages, importImages,
+  hasVisuals() { return !!(doc && strokes.length); },
+  hasLocalImages() { return !!(doc && strokes.some(item => item.kind === 'img' && !item.src)); },
+  async uploadImages(uploadFn) {
+    if (!doc || typeof uploadFn !== 'function') return;
+    let changed = false;
+    for (const item of strokes) {
+      if (item.kind !== 'img' || item.src) continue;
+      const rec = await idbGet(item.bid).catch(() => null);
+      if (!rec || !rec.blob) throw new Error('사진 원본을 이 기기에서 찾지 못했어요. 사진을 다시 삽입해 주세요.');
+      item.src = await uploadFn(rec.blob, item);
+      changed = true;
+    }
+    if (changed) { doc.ink = strokes; ctx.changed(); renderAll(); }
+  },
   async exportShareSvg() {
     if (!doc || !svg) return null;
     const clone = el('svg', { xmlns: NS, width: BASE, height: Math.max(1, Math.ceil(ctx.page.offsetHeight / scale)), viewBox: `0 0 ${BASE} ${Math.max(1, Math.ceil(ctx.page.offsetHeight / scale))}` });
@@ -682,10 +699,9 @@ const E = window.EDINK = {
     for (const item of strokes) {
       if (item.kind !== 'img') continue;
       const original = await idbGet(item.bid).catch(() => null);
-      if (!original || !original.blob) continue;
-      const data = await toDataURL(original.blob);
+      const data = original && original.blob ? await toDataURL(original.blob) : item.src;
       const target = images.querySelector(`[data-id="${item.id}"] image`);
-      if (target) target.setAttribute('href', data);
+      if (target && data) target.setAttribute('href', data);
     }
     clone.append(images, paths);
     return new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml;charset=utf-8' });
