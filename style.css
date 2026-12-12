@@ -482,18 +482,6 @@ dialog{border-radius:14px}
   position:absolute;right:2%;top:12%;width:clamp(76px,13vw,150px);
   aspect-ratio:645/429;opacity:.82;filter:grayscale(1) contrast(1.2);
 }
-.home-feature{
-  display:grid;grid-template-columns:minmax(110px,.7fr) minmax(0,2fr);
-  column-gap:28px;row-gap:16px;margin:22px 0 0;padding:18px 20px 14px;
-  border:1px solid #171717;border-radius:14px;background:rgba(255,255,255,.12);
-}
-.feature-meta{grid-column:1;display:flex;flex-direction:column;justify-content:flex-start;gap:5px;padding-top:4px}
-.feature-copy{
-  grid-column:2;margin:0;max-width:760px;
-  font-family:"Nanum Myeongjo",serif;font-size:clamp(15px,1.55vw,19px);
-  line-height:1.95;letter-spacing:-.025em;word-break:keep-all;color:#171717;
-}
-.feature-foot{grid-column:1/-1;border-top:1px solid #b0b0ad;padding-top:10px}
 .home-actions{justify-content:stretch;margin:16px 0 8px;gap:10px}
 .home-actions .btn{min-height:54px;flex:1;font-size:15px}
 .home-actions .btn.primary{font-size:17px}
@@ -533,10 +521,6 @@ body.view-mode .rich{font-family:"Pretendard Variable",Pretendard,sans-serif}
   .home-hero{min-height:190px;padding:14px 4px 20px}
   .home-hero h1{font-size:clamp(72px,18vw,126px)}
   .hero-star{right:4%;top:8%;width:clamp(66px,18vw,112px)}
-  .home-feature{grid-template-columns:1fr;gap:12px;padding:14px}
-  .feature-meta{grid-column:1;flex-direction:row;justify-content:space-between}
-  .feature-copy{grid-column:1;font-size:15px;line-height:1.9}
-  .feature-foot{grid-column:1}
   .home-actions{gap:7px}
   .home-actions .btn{min-height:48px;padding:8px 10px;font-size:13px}
   .home-sec{margin-top:24px}
@@ -549,7 +533,5 @@ body.view-mode .rich{font-family:"Pretendard Variable",Pretendard,sans-serif}
   .home-hero{min-height:165px}
   .home-hero h1{font-size:19vw}
   .hero-eyebrow{font-size:9px}
-  .home-feature{margin-top:16px}
-  .feature-copy{font-size:14px}
   .cards{grid-template-columns:1fr}
 }
